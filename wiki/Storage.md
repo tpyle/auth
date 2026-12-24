@@ -61,16 +61,21 @@ type KeyStore interface {
 
 type VerificationKey struct {
 	ID        uuid.UUID        // the token's "kid" header
-	PublicKey *ecdsa.PublicKey // P-256
+	PublicKey *ecdsa.PublicKey // ES256 keys only; nil for other algorithms
 	CreatedAt time.Time
 	ExpiresAt time.Time        // zero = never expires
 }
+
+func (k *VerificationKey) Key() crypto.PublicKey // the key, whatever its algorithm
+func (k *VerificationKey) Algorithm() Algorithm
+func (k *VerificationKey) MarshalPublicKey() ([]byte, error)
+func (k *VerificationKey) UnmarshalPublicKey(der []byte) error
 ```
 
 Contract:
 
 - `StoreKey` saves a new key. `New` calls it once, or twice with rotation on (the current key and the [next key](Tokens-and-Keys.md#lifecycle)). Each rotation cycle calls it once more, to store the following next key. If it fails during `New`, `New` fails. If it fails in the background, the error is logged and the call is retried a minute later.
-- `ListKeys` returns **all** keys, including expired ones. Each `Authorizer` uses it to load its in-memory copy of the key set: every `KeyCacheTTL`, and at most once per second when a token names an unknown `kid`. Cleanup and `JWKS` use it too. Its cost therefore does not depend on how many tokens you verify. If it fails, keys the instance already knows keep verifying, and tokens with unknown `kid`s get an internal error. Entries with a nil `PublicKey` are ignored.
+- `ListKeys` returns **all** keys, including expired ones. Each `Authorizer` uses it to load its in-memory copy of the key set: every `KeyCacheTTL`, and at most once per second when a token names an unknown `kid`. Cleanup and `JWKS` use it too. Its cost therefore does not depend on how many tokens you verify. If it fails, keys the instance already knows keep verifying, and tokens with unknown `kid`s get an internal error. Entries without a public key are ignored. Skip keys whose algorithm this version does not support (see below).
 - `DeleteKeys` removes the given IDs. It **must ignore IDs that do not exist**, because several instances may clean up the same keys at the same time.
 - Only public keys are passed to the store. Private keys never leave the process.
 
@@ -78,12 +83,23 @@ Every instance shares the key table. Each instance stores its own keys and delet
 
 ### Storing keys
 
-To save the public key in a binary column, encode it with `MarshalPublicKey` (PKIX DER). To read it back, decode with `ParsePublicKey`, which accepts only P-256 ECDSA keys:
+To save the public key in a binary column, encode it with `MarshalPublicKey` (PKIX DER). To read it back, decode with `UnmarshalPublicKey`:
 
 ```go
-der, err := key.MarshalPublicKey()  // []byte, store as BYTEA
-pub, err := auth.ParsePublicKey(der) // *ecdsa.PublicKey
+der, err := key.MarshalPublicKey() // []byte, store as BYTEA
+
+k := &auth.VerificationKey{ID: id, CreatedAt: createdAt, ExpiresAt: expiresAt}
+err := k.UnmarshalPublicKey(der)
+if errors.Is(err, auth.ErrUnsupportedKey) {
+	continue // skip it: stored by an instance running a newer version
+}
 ```
+
+The encoding identifies the algorithm, so no extra column is needed. It takes 91 bytes for ES256 and up to about 2.6 KB for [ML-DSA](Tokens-and-Keys.md#signing-algorithms), so check the limit if your column has one.
+
+Skipping unsupported keys matters when algorithms change. If `ListKeys` fails because of one key it cannot decode, the instance cannot load **any** new keys.
+
+**Stores written for v2.1 or earlier** decode with `ParsePublicKey`, which is deprecated because it accepts only ES256 keys. They keep working with ES256. Before you choose another `SigningAlgorithm`, change them to `UnmarshalPublicKey` as above. `New` checks this: if the store cannot read back a new non-ES256 key, `New` deletes the key and fails.
 
 Store `ExpiresAt` as `NULL` when it is the zero value (this happens when `KeyRotationInterval` is 0), and turn `NULL` back into `time.Time{}` when you read it.
 
@@ -343,7 +359,7 @@ The example also implements `RefreshTokenPurger`, so each `Authorizer` purges it
 | Type | Implements | Notes |
 |---|---|---|
 | `MemoryUserStore` (`NewMemoryUserStore()`) | `UserStore`, `PasswordHashUpdater` | `SetPasswordHash(username, hash)` adds a user or replaces one. `UpdatePasswordHash` is a compare-and-swap. |
-| `MemoryKeyStore` (`NewMemoryKeyStore()`) | `KeyStore` | Used automatically when no `KeyStore` is given. Keeps keys in encoded (PKIX DER) form, like a database would, and `StoreKey` rejects a key without a `PublicKey`. |
+| `MemoryKeyStore` (`NewMemoryKeyStore()`) | `KeyStore` | Used automatically when no `KeyStore` is given. Keeps keys in encoded (PKIX DER) form, like a database would, and `StoreKey` rejects a key without a public key. |
 | `MemoryRefreshTokenStore` (`NewMemoryRefreshTokenStore()`) | `RefreshTokenStore`, `RefreshTokenPurger` | Tracks families and their revoked state under one mutex, so creation and revocation are atomic. A refresh into a family it no longer knows is rejected with `ErrTokenRevoked`. When a token is created, purges expired records and families at most once a minute. `Len()` reports how many records it holds, including used ones (families are not counted). |
 
 All of them are safe for concurrent use. They never keep caller-owned pointers, so changing a value after passing it in does not affect the store.

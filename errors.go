@@ -44,6 +44,11 @@ var (
 	// ErrInvalidHash means a stored password hash could not be parsed.
 	ErrInvalidHash = errors.New("auth: invalid password hash")
 
+	// ErrUnsupportedKey means a public key is not for any supported
+	// [Algorithm]. A [KeyStore] should skip such keys: a newer version of
+	// this package on another instance may have stored them.
+	ErrUnsupportedKey = errors.New("auth: unsupported public key")
+
 	// ErrUserNotFound must be returned (optionally wrapped) by
 	// [UserStore.LookupPasswordHash] when the user does not exist.
 	ErrUserNotFound = errors.New("auth: user not found")

@@ -52,7 +52,7 @@ func New(ctx context.Context, opts ...Option) (*Authorizer, error) {
 	}
 
 	common := []jwt.ParserOption{
-		jwt.WithValidMethods([]string{jwt.SigningMethodES256.Alg()}),
+		jwt.WithValidMethods(s.acceptedMethods()),
 		jwt.WithTimeFunc(s.now),
 	}
 	if s.Issuer != "" {
@@ -372,7 +372,8 @@ func (a *Authorizer) parseRefresh(ctx context.Context, token string, validateTim
 // rotation, so verifiers that cache the set for less than
 // [Config.KeyRotationInterval] know every key before it is used. A newly
 // started instance signs immediately, though, so verifiers should also
-// refetch the set when they see an unknown "kid".
+// refetch the set when they see an unknown "kid". Keys of algorithms excluded
+// by [Config.VerificationAlgorithms] are left out.
 func (a *Authorizer) JWKS(ctx context.Context) (*JWKSet, error) {
 	keys, err := a.s.keyStore.ListKeys(ctx)
 	if err != nil {
@@ -381,12 +382,15 @@ func (a *Authorizer) JWKS(ctx context.Context) (*JWKSet, error) {
 	now := a.s.now()
 	// Skip malformed rows and expired keys.
 	keys = slices.DeleteFunc(keys, func(k *VerificationKey) bool {
-		return k == nil || k.PublicKey == nil || k.expired(now)
+		return k == nil || k.Key() == nil || k.expired(now)
 	})
 	slices.SortFunc(keys, func(x, y *VerificationKey) int { return y.CreatedAt.Compare(x.CreatedAt) })
 	set := &JWKSet{Keys: []JWK{}}
 	for _, k := range keys {
-		jwk, err := newJWK(k.ID, k.PublicKey)
+		if spec := specForKey(k.Key()); spec != nil && !a.s.accepts(spec.name) {
+			continue
+		}
+		jwk, err := newJWK(k.ID, k.Key())
 		if err != nil {
 			return nil, err
 		}

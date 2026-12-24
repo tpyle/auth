@@ -111,6 +111,9 @@ func (s *Store) ListKeys(ctx context.Context) ([]*auth.VerificationKey, error) {
 	var keys []*auth.VerificationKey
 	for rows.Next() {
 		k, err := scanKey(rows)
+		if errors.Is(err, auth.ErrUnsupportedKey) {
+			continue // stored by an instance running a newer version
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -301,11 +304,9 @@ func scanKey(row scanner) (*auth.VerificationKey, error) {
 	if err := row.Scan(&k.ID, &der, &k.CreatedAt, &exp); err != nil {
 		return nil, err
 	}
-	pub, err := auth.ParsePublicKey(der)
-	if err != nil {
+	if err := k.UnmarshalPublicKey(der); err != nil {
 		return nil, fmt.Errorf("key %s: %w", k.ID, err)
 	}
-	k.PublicKey = pub
 	k.ExpiresAt = exp.Time
 	return &k, nil
 }

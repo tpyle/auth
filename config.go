@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -62,6 +63,19 @@ type Config struct {
 	// such as 3600 (read as nanoseconds) in configuration files.
 	RefreshPurgeInterval time.Duration `mapstructure:"refresh_purge_interval"`
 
+	// SigningAlgorithm is the algorithm this process signs new tokens with.
+	// Empty means [AlgorithmES256]. Tokens signed with other algorithms are
+	// still accepted, subject to VerificationAlgorithms, so it can be changed
+	// without logging anyone out. First make sure that every instance and
+	// every other verifier supports the new algorithm.
+	SigningAlgorithm Algorithm `mapstructure:"signing_algorithm"`
+	// VerificationAlgorithms lists the algorithms accepted when verifying
+	// tokens. Empty means every supported one. Set it to retire an algorithm
+	// at once instead of waiting for its keys to expire: tokens signed with
+	// algorithms not listed are rejected, and their keys are left out of the
+	// JWKS. It must include SigningAlgorithm.
+	VerificationAlgorithms []Algorithm `mapstructure:"verification_algorithms"`
+
 	// KeyRotationInterval is how often this process switches to a new
 	// signing key. Each key is stored one interval before it starts signing,
 	// so verifiers and JWKS consumers see it well in advance. Zero disables
@@ -91,6 +105,10 @@ type Config struct {
 	AuthCookie string `mapstructure:"auth_cookie"`
 }
 
+// maxCookieSize is the most browsers store for a cookie's name and value.
+// They silently drop larger cookies.
+const maxCookieSize = 4096
+
 // minRefreshPurgeInterval is the shortest nonzero RefreshPurgeInterval.
 const minRefreshPurgeInterval = time.Minute
 
@@ -105,6 +123,7 @@ func DefaultConfig() Config {
 		RefreshTokenTTL:      7 * 24 * time.Hour,
 		RefreshReuseGrace:    30 * time.Second,
 		RefreshPurgeInterval: time.Hour,
+		SigningAlgorithm:     AlgorithmES256,
 		KeyRotationInterval:  24 * time.Hour,
 		KeyCacheTTL:          5 * time.Minute,
 		AuthHeader:           "Authorization",
@@ -138,6 +157,9 @@ func (c Config) Validate() error {
 	}
 	if c.RefreshPurgeInterval != 0 && c.RefreshPurgeInterval < minRefreshPurgeInterval {
 		errs = append(errs, fmt.Errorf("auth: RefreshPurgeInterval must be 0 or at least %v", minRefreshPurgeInterval))
+	}
+	if err := c.validateAlgorithms(); err != nil {
+		errs = append(errs, err)
 	}
 	if c.KeyRotationInterval < 0 {
 		errs = append(errs, errors.New("auth: KeyRotationInterval must not be negative"))
@@ -242,6 +264,16 @@ func WithRefreshPurgeInterval(d time.Duration) Option {
 	return func(s *settings) { s.RefreshPurgeInterval = d }
 }
 
+// WithSigningAlgorithm sets [Config.SigningAlgorithm].
+func WithSigningAlgorithm(alg Algorithm) Option {
+	return func(s *settings) { s.SigningAlgorithm = alg }
+}
+
+// WithVerificationAlgorithms sets [Config.VerificationAlgorithms].
+func WithVerificationAlgorithms(algs ...Algorithm) Option {
+	return func(s *settings) { s.VerificationAlgorithms = algs }
+}
+
 // WithKeyRotationInterval sets [Config.KeyRotationInterval].
 func WithKeyRotationInterval(d time.Duration) Option {
 	return func(s *settings) { s.KeyRotationInterval = d }
@@ -302,9 +334,10 @@ func buildSettings(opts []Option) (*settings, error) {
 	if err := s.Validate(); err != nil {
 		return nil, err
 	}
-	// Copy so later changes to the caller's slice cannot affect issued
+	// Copy so later changes to the caller's slices cannot affect issued
 	// tokens or race with them.
 	s.Audience = slices.Clone(s.Audience)
+	s.VerificationAlgorithms = slices.Clone(s.VerificationAlgorithms)
 	if s.keyStore == nil {
 		s.keyStore = NewMemoryKeyStore()
 	}
@@ -313,6 +346,10 @@ func buildSettings(opts []Option) (*settings, error) {
 	}
 	if s.logger == nil {
 		s.logger = slog.Default()
+	}
+	if alg := s.signingAlgorithm(); s.AuthCookie != "" && base64.RawURLEncoding.EncodedLen(alg.spec().signatureSize) >= maxCookieSize {
+		s.logger.Warn("auth: tokens are too large for browser cookies; use a smaller SigningAlgorithm or the Authorization header",
+			"algorithm", alg)
 	}
 	clock := s.now
 	if clock == nil {

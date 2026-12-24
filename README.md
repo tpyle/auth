@@ -1,7 +1,7 @@
 # auth
 
 A pluggable authentication toolkit for Go services: Argon2id password
-hashing, ES256 JWT access tokens, rotating refresh tokens, automatic
+hashing, signed JWT access tokens, rotating refresh tokens, automatic
 signing-key rotation, `net/http` middleware and a JWKS endpoint. You supply
 storage through three small interfaces; the library handles the cryptography.
 
@@ -17,7 +17,7 @@ Upgrading from v1? See [wiki/Migrating-from-v1.md](wiki/Migrating-from-v1.md).
   are read from each stored hash, so you can raise them at any time, and
   outdated hashes are upgraded automatically on login. A concurrency limit
   bounds memory use, and unknown users take as long to reject as wrong passwords.
-- **Tokens**: short-lived ES256 access tokens and refresh tokens that are
+- **Tokens**: short-lived access tokens and refresh tokens that are
   rotated on every use, with reuse detection that revokes the session. A
   short grace period keeps concurrent refreshes (several browser tabs, a
   retried request) from logging users out. Access and refresh tokens can't be
@@ -29,6 +29,10 @@ Upgrading from v1? See [wiki/Migrating-from-v1.md](wiki/Migrating-from-v1.md).
   only public keys are stored, so any number of instances can verify each
   other's tokens, and other services can use the JWKS endpoint. Tokens with
   made-up key IDs can't flood your key store.
+- **Crypto agility**: tokens are signed with ES256 by default, or with
+  post-quantum ML-DSA (FIPS 204). Every key is tied to one algorithm, so you
+  can [switch](wiki/Tokens-and-Keys.md#changing-the-algorithm) without logging
+  anyone out.
 - **HTTP**: optional and required authentication middleware, `Bearer` header
   and/or cookie support, RFC 6750 error responses.
 - **Small dependency footprint**: `golang-jwt/jwt`, `google/uuid` and

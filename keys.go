@@ -2,11 +2,10 @@ package auth
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"encoding/base64"
+	"crypto"
+	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -23,12 +22,15 @@ const (
 	// keyRefreshMinInterval rate-limits reloads of the key set, so tokens
 	// with random unknown key IDs cannot flood the KeyStore.
 	keyRefreshMinInterval = time.Second
+	// keyWithdrawTimeout bounds the removal of a key the store cannot read back.
+	keyWithdrawTimeout = 5 * time.Second
 )
 
 // signingKey is a private key this process signs with, now or later.
 type signingKey struct {
 	id      uuid.UUID
-	private *ecdsa.PrivateKey
+	alg     *algorithmSpec
+	private crypto.Signer
 	// signUntil is the end of the key's planned signing window; zero means
 	// unlimited. The stored ExpiresAt covers tokens signed up to
 	// keyRetentionMargin after it.
@@ -73,6 +75,9 @@ func newKeyManager(ctx context.Context, s *settings) (*keyManager, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := km.checkReadable(ctx, cur); err != nil {
+		return nil, err
+	}
 	km.current.Store(cur)
 	if s.KeyRotationInterval > 0 {
 		if err := km.ensureNext(ctx, now.Add(s.KeyRotationInterval)); err != nil {
@@ -85,18 +90,56 @@ func newKeyManager(ctx context.Context, s *settings) (*keyManager, error) {
 	return km, nil
 }
 
+// checkReadable reports whether the store can read back k, which was just
+// stored. Stores written before other algorithms were supported fail to
+// decode anything but ES256 keys, and often fail ListKeys as a whole, which
+// would break every instance sharing the store. If so, k is deleted again.
+//
+// ES256 keys are not checked: every store can read them, and New does not
+// otherwise depend on ListKeys.
+func (km *keyManager) checkReadable(ctx context.Context, k *signingKey) error {
+	if k.alg.name == AlgorithmES256 {
+		return nil
+	}
+	keys, err := km.s.keyStore.ListKeys(ctx)
+	if err == nil {
+		i := slices.IndexFunc(keys, func(vk *VerificationKey) bool { return vk != nil && vk.ID == k.id })
+		if i < 0 {
+			// The store may skip keys it cannot decode, or may just read from
+			// a replica that lags behind.
+			km.s.logger.WarnContext(ctx, "auth: KeyStore does not list the signing key just stored; other instances may be unable to verify its tokens",
+				"key", k.id, "algorithm", k.alg.name)
+			return nil
+		}
+		if specForKey(keys[i].Key()) == k.alg {
+			return nil
+		}
+		err = errors.New("its public key is missing or of another kind")
+	}
+	err = fmt.Errorf("auth: KeyStore cannot read back an %s key (it must decode keys with VerificationKey.UnmarshalPublicKey): %w", k.alg.name, err)
+
+	// Even if ctx has just ended, don't leave the key behind.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), keyWithdrawTimeout)
+	defer cancel()
+	if delErr := km.s.keyStore.DeleteKeys(ctx, []uuid.UUID{k.id}); delErr != nil {
+		err = errors.Join(err, fmt.Errorf("auth: deleting unreadable key %s: %w", k.id, delErr))
+	}
+	return err
+}
+
 // generate creates a key that will start signing at activatesAt and stores
 // its public half.
 func (km *keyManager) generate(ctx context.Context, activatesAt time.Time) (*signingKey, error) {
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	alg := km.s.signingAlgorithm().spec()
+	priv, err := alg.generate()
 	if err != nil {
 		return nil, fmt.Errorf("auth: generating signing key: %w", err)
 	}
 	vk := &VerificationKey{
 		ID:        uuid.New(),
-		PublicKey: &priv.PublicKey,
 		CreatedAt: km.s.now(),
 	}
+	vk.setKey(priv.Public())
 	var signUntil time.Time
 	if km.s.KeyRotationInterval > 0 {
 		signUntil = activatesAt.Add(km.s.KeyRotationInterval)
@@ -109,7 +152,7 @@ func (km *keyManager) generate(ctx context.Context, activatesAt time.Time) (*sig
 	km.mu.Lock()
 	km.known[vk.ID] = vk
 	km.mu.Unlock()
-	return &signingKey{id: vk.ID, private: priv, signUntil: signUntil, expiresAt: vk.ExpiresAt}, nil
+	return &signingKey{id: vk.ID, alg: alg, private: priv, signUntil: signUntil, expiresAt: vk.ExpiresAt}, nil
 }
 
 // ensureNext generates and stores the next key if there is none yet.
@@ -311,7 +354,7 @@ func (km *keyManager) refresh(ctx context.Context, seen time.Time) error {
 	km.lastErr = nil
 	known := make(map[uuid.UUID]*VerificationKey, len(keys))
 	for _, k := range keys {
-		if k != nil && k.PublicKey != nil {
+		if k != nil && k.Key() != nil {
 			known[k.ID] = k
 		}
 	}
@@ -323,14 +366,14 @@ func (km *keyManager) refresh(ctx context.Context, seen time.Time) error {
 // lookup returns the public key for id. Unknown and expired keys return an
 // error wrapping ErrInvalidToken. If the store cannot be reached, a key that
 // is already known is still used; otherwise the store error is returned.
-func (km *keyManager) lookup(ctx context.Context, id uuid.UUID) (*ecdsa.PublicKey, error) {
+func (km *keyManager) lookup(ctx context.Context, id uuid.UUID) (crypto.PublicKey, error) {
 	if cur := km.current.Load(); cur.id == id {
 		// Honor the stored expiry here too, so this instance agrees with
 		// others (and with JWKS) even if rotation has stalled.
 		if !cur.expiresAt.IsZero() && km.s.now().After(cur.expiresAt) {
 			return nil, fmt.Errorf("%w: signing key %s has expired", ErrInvalidToken, id)
 		}
-		return &cur.private.PublicKey, nil
+		return cur.private.Public(), nil
 	}
 	now := km.s.now()
 
@@ -358,43 +401,5 @@ func (km *keyManager) lookup(ctx context.Context, id uuid.UUID) (*ecdsa.PublicKe
 	if vk.expired(now) {
 		return nil, fmt.Errorf("%w: signing key %s has expired", ErrInvalidToken, id)
 	}
-	return vk.PublicKey, nil
-}
-
-// JWK is a JSON Web Key (RFC 7517) describing one ES256 verification key.
-type JWK struct {
-	KeyType   string `json:"kty"`
-	Curve     string `json:"crv"`
-	X         string `json:"x"`
-	Y         string `json:"y"`
-	KeyID     string `json:"kid"`
-	Use       string `json:"use"`
-	Algorithm string `json:"alg"`
-}
-
-// JWKSet is a JSON Web Key Set, as served from /.well-known/jwks.json.
-type JWKSet struct {
-	Keys []JWK `json:"keys"`
-}
-
-// newJWK converts a P-256 public key to its JWK form.
-func newJWK(id uuid.UUID, pub *ecdsa.PublicKey) (JWK, error) {
-	ecdhKey, err := pub.ECDH()
-	if err != nil {
-		return JWK{}, fmt.Errorf("auth: converting key %s: %w", id, err)
-	}
-	// Uncompressed point encoding: 0x04 || X (32 bytes) || Y (32 bytes).
-	b := ecdhKey.Bytes()
-	if len(b) != 65 {
-		return JWK{}, fmt.Errorf("auth: key %s is not a P-256 key", id)
-	}
-	return JWK{
-		KeyType:   "EC",
-		Curve:     "P-256",
-		X:         base64.RawURLEncoding.EncodeToString(b[1:33]),
-		Y:         base64.RawURLEncoding.EncodeToString(b[33:]),
-		KeyID:     id.String(),
-		Use:       "sig",
-		Algorithm: "ES256",
-	}, nil
+	return vk.Key(), nil
 }

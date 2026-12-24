@@ -137,7 +137,7 @@ func (a *Authorizer) sign(ctx context.Context, typ TokenType, mc jwt.MapClaims) 
 	if err != nil {
 		return "", err
 	}
-	t := jwt.NewWithClaims(jwt.SigningMethodES256, mc)
+	t := jwt.NewWithClaims(k.alg.method, mc)
 	t.Header["kid"] = k.id.String()
 	t.Header["typ"] = headerType(typ)
 	s, err := t.SignedString(k.private)
@@ -228,7 +228,14 @@ func (a *Authorizer) parse(ctx context.Context, tokenString string, want TokenTy
 		if err != nil && !errors.Is(err, ErrInvalidToken) {
 			internalErr = err
 		}
-		return key, err
+		if err != nil {
+			return nil, err
+		}
+		// The key decides the algorithm, never the token.
+		if spec := specForKey(key); spec == nil || string(spec.name) != t.Method.Alg() {
+			return nil, fmt.Errorf("%w: signing key %s is not an %s key", ErrInvalidToken, id, t.Method.Alg())
+		}
+		return key, nil
 	}
 
 	parser := a.parser
