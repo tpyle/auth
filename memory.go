@@ -88,11 +88,11 @@ func (s *MemoryKeyStore) ListKeys(_ context.Context) ([]*VerificationKey, error)
 	defer s.mu.RUnlock()
 	out := make([]*VerificationKey, 0, len(s.keys))
 	for id, k := range s.keys {
-		pub, err := ParsePublicKey(k.der)
-		if err != nil {
+		vk := &VerificationKey{ID: id, CreatedAt: k.createdAt, ExpiresAt: k.expiresAt}
+		if err := vk.UnmarshalPublicKey(k.der); err != nil {
 			return nil, err
 		}
-		out = append(out, &VerificationKey{ID: id, PublicKey: pub, CreatedAt: k.createdAt, ExpiresAt: k.expiresAt})
+		out = append(out, vk)
 	}
 	return out, nil
 }

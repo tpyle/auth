@@ -373,7 +373,7 @@ func TestIssueAccessToken(t *testing.T) {
 func signRaw(t *testing.T, a *Authorizer, mc jwt.MapClaims, header map[string]any) string {
 	t.Helper()
 	k := a.keys.current.Load()
-	tok := jwt.NewWithClaims(jwt.SigningMethodES256, mc)
+	tok := jwt.NewWithClaims(k.alg.method, mc)
 	tok.Header["kid"] = k.id.String()
 	tok.Header["typ"] = headerTypeAccess
 	if mc["typ"] == "refresh" {
@@ -1058,7 +1058,7 @@ func TestJWKS(t *testing.T) {
 	a := newTestAuthorizer(t, WithKeyStore(keys), WithClock(clock.Now))
 
 	// An expired key left in the store is not published.
-	_ = keys.StoreKey(ctx, &VerificationKey{ID: uuid.New(), PublicKey: &a.keys.current.Load().private.PublicKey,
+	_ = keys.StoreKey(ctx, &VerificationKey{ID: uuid.New(), PublicKey: a.keys.current.Load().private.Public().(*ecdsa.PublicKey),
 		CreatedAt: clock.Now().Add(-48 * time.Hour), ExpiresAt: clock.Now().Add(-time.Hour)})
 	clock.Advance(time.Second)
 	if err := a.keys.rotate(ctx); err != nil {

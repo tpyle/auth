@@ -2,9 +2,12 @@ package auth
 
 import (
 	"context"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
 	"fmt"
 	"time"
 
@@ -33,26 +36,65 @@ type PasswordHashUpdater interface {
 }
 
 // VerificationKey is the public half of a signing key, as stored in a
-// [KeyStore].
+// [KeyStore]. Stores should persist the public key with
+// [VerificationKey.MarshalPublicKey] and [VerificationKey.UnmarshalPublicKey],
+// which handle every [Algorithm].
 type VerificationKey struct {
 	// ID is placed in the "kid" header of every token the key signs.
 	ID uuid.UUID
-	// PublicKey is a P-256 public key.
+	// PublicKey is the public key if it is an ES256 (P-256) key, and nil for
+	// other algorithms. Use [VerificationKey.Key] to get a key of any kind.
 	PublicKey *ecdsa.PublicKey
 	// CreatedAt is when the key was generated.
 	CreatedAt time.Time
 	// ExpiresAt is when no token signed by this key can still be valid, so the
 	// key may be deleted. The zero value means the key never expires.
 	ExpiresAt time.Time
+
+	// other is the public key if it is not an ECDSA key. PublicKey keeps its
+	// type for compatibility, so it cannot hold these.
+	other crypto.PublicKey
+}
+
+// Key returns the public key: a [*ecdsa.PublicKey] for ES256, or a
+// [*crypto/mldsa.PublicKey] for the ML-DSA algorithms. It returns nil if
+// there is none.
+func (k *VerificationKey) Key() crypto.PublicKey {
+	if k.PublicKey != nil {
+		return k.PublicKey
+	}
+	return k.other // not k.PublicKey, which would be a non-nil interface
+}
+
+// setKey replaces the public key.
+func (k *VerificationKey) setKey(pub crypto.PublicKey) {
+	k.PublicKey, k.other = nil, nil
+	if ec, ok := pub.(*ecdsa.PublicKey); ok {
+		k.PublicKey = ec
+	} else {
+		k.other = pub
+	}
+}
+
+// Algorithm returns the algorithm the key is for, or "" if it has no public
+// key or an unsupported one.
+func (k *VerificationKey) Algorithm() Algorithm {
+	if spec := specForKey(k.Key()); spec != nil {
+		return spec.name
+	}
+	return ""
 }
 
 // MarshalPublicKey encodes the public key as PKIX DER, suitable for storing
-// in a binary column. Decode it with [ParsePublicKey].
+// in a binary column. The encoding identifies the algorithm. It takes 91 bytes
+// for ES256 and up to about 2.6 KB for ML-DSA, so don't use a short
+// fixed-length column. Decode it with [VerificationKey.UnmarshalPublicKey].
 func (k *VerificationKey) MarshalPublicKey() ([]byte, error) {
-	if k.PublicKey == nil {
+	pub := k.Key()
+	if pub == nil {
 		return nil, fmt.Errorf("auth: verification key %s has no public key", k.ID)
 	}
-	der, err := x509.MarshalPKIXPublicKey(k.PublicKey)
+	der, err := x509.MarshalPKIXPublicKey(pub)
 	if err != nil {
 		return nil, fmt.Errorf("auth: marshaling public key: %w", err)
 	}
@@ -64,8 +106,36 @@ func (k *VerificationKey) expired(now time.Time) bool {
 	return !k.ExpiresAt.IsZero() && now.After(k.ExpiresAt)
 }
 
-// ParsePublicKey decodes a PKIX DER public key produced by
-// [VerificationKey.MarshalPublicKey]. Only P-256 ECDSA keys are accepted.
+// UnmarshalPublicKey sets the public key from the encoding produced by
+// [VerificationKey.MarshalPublicKey]. If der is a public key, but not one this
+// version of the package can use, the error wraps [ErrUnsupportedKey];
+// [KeyStore.ListKeys] should then skip the key.
+func (k *VerificationKey) UnmarshalPublicKey(der []byte) error {
+	pub, err := x509.ParsePKIXPublicKey(der)
+	if err != nil {
+		// x509 has no specific error for unknown algorithms, so check whether
+		// der at least has the structure of a public key.
+		var spki struct {
+			Algorithm pkix.AlgorithmIdentifier
+			PublicKey asn1.BitString
+		}
+		if rest, asnErr := asn1.Unmarshal(der, &spki); asnErr == nil && len(rest) == 0 {
+			return fmt.Errorf("%w: %w", ErrUnsupportedKey, err)
+		}
+		return fmt.Errorf("auth: parsing public key: %w", err)
+	}
+	if specForKey(pub) == nil {
+		return fmt.Errorf("%w: %T", ErrUnsupportedKey, pub)
+	}
+	k.setKey(pub)
+	return nil
+}
+
+// ParsePublicKey decodes an ES256 public key produced by
+// [VerificationKey.MarshalPublicKey]. Keys of other algorithms are rejected.
+//
+// Deprecated: Use [VerificationKey.UnmarshalPublicKey], which supports every
+// [Algorithm]. A [KeyStore] that uses ParsePublicKey only works with ES256.
 func ParsePublicKey(der []byte) (*ecdsa.PublicKey, error) {
 	pub, err := x509.ParsePKIXPublicKey(der)
 	if err != nil {
@@ -90,7 +160,10 @@ func ParsePublicKey(der []byte) (*ecdsa.PublicKey, error) {
 type KeyStore interface {
 	// StoreKey saves a new key.
 	StoreKey(ctx context.Context, key *VerificationKey) error
-	// ListKeys returns all stored keys, including expired ones.
+	// ListKeys returns all stored keys, including expired ones. It should
+	// skip keys for which [VerificationKey.UnmarshalPublicKey] returns
+	// [ErrUnsupportedKey], so that instances running different versions of
+	// this package can share a store.
 	ListKeys(ctx context.Context) ([]*VerificationKey, error)
 	// DeleteKeys removes the given keys. Missing IDs must be ignored.
 	DeleteKeys(ctx context.Context, ids []uuid.UUID) error

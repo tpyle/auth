@@ -26,6 +26,8 @@ You configure an `Authorizer` with functional options passed to `auth.New`. The 
 | `RefreshTokenTTL` | `refresh_token_ttl` | `168h` (7 days) | Lifetime of each refresh token. Each refresh issues a new one, so a session lasts as long as it is refreshed at least this often. Must be at least 1s. |
 | `RefreshReuseGrace` | `refresh_reuse_grace` | `30s` | How long after a refresh token's **first** use it may be presented again and still get a new pair in the same session, instead of being treated as stolen. Covers concurrent refreshes (several tabs) and retries after a lost response. `0` is strict: any reuse revokes the session. Must be ≥ 0. See [reuse detection](Tokens-and-Keys.md#reuse-detection). |
 | `RefreshPurgeInterval` | `refresh_purge_interval` | `1h` | Roughly how often each instance deletes expired refresh-token records in the background. It only runs if the `RefreshTokenStore` implements `RefreshTokenPurger`. Each wait is randomized by ±25%, so instances sharing a store don't all purge at once. `0` turns background purging off. Otherwise it must be at least `1m`, which also catches a unitless value such as `3600` (read as 3600 nanoseconds). See [Purging expired records](Storage.md#purging-expired-records). |
+| `SigningAlgorithm` | `signing_algorithm` | `ES256` | Algorithm for new tokens: `ES256`, `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87` (case-sensitive). Empty means `ES256`. Read [Changing the algorithm](Tokens-and-Keys.md#changing-the-algorithm) first. |
+| `VerificationAlgorithms` | `verification_algorithms` | empty | Algorithms accepted when verifying. Empty means every supported one. Keys of other algorithms are left out of the JWKS. Must include `SigningAlgorithm`. |
 | `KeyRotationInterval` | `key_rotation_interval` | `24h` | How often this process switches to a new signing key. Each key is stored one interval before it starts signing. `0` turns rotation off: the process signs with one key for its whole life, and stored keys never expire, so they pile up across restarts. Must be ≥ 0. |
 | `KeyCacheTTL` | `key_cache_ttl` | `5m` | How often each instance reloads its in-memory copy of the key set from the `KeyStore` with `ListKeys`. Unknown key IDs also trigger a reload, at most once per second. A key deleted from the store can keep working for up to this long. `0` reloads on every verification of another instance's token, still at most once per second. Must be ≥ 0. |
 | `Issuer` | `issuer` | `""` | If set, written to `iss` and required on verification. |
@@ -48,6 +50,8 @@ You configure an `Authorizer` with functional options passed to `auth.New`. The 
 | `WithRefreshTokenTTL(d)` | Sets `Config.RefreshTokenTTL`. |
 | `WithRefreshReuseGrace(d)` | Sets `Config.RefreshReuseGrace`. |
 | `WithRefreshPurgeInterval(d)` | Sets `Config.RefreshPurgeInterval`. `0` turns background purging off. |
+| `WithSigningAlgorithm(alg)` | Sets `Config.SigningAlgorithm`. |
+| `WithVerificationAlgorithms(algs...)` | Sets `Config.VerificationAlgorithms`. |
 | `WithKeyRotationInterval(d)` | Sets `Config.KeyRotationInterval`. |
 | `WithKeyCacheTTL(d)` | Sets `Config.KeyCacheTTL`. |
 | `WithIssuer(iss string)` | Sets `Config.Issuer`. |
@@ -149,6 +153,7 @@ auth:
   refresh_token_ttl: 168h      # Go durations have no "d" unit
   refresh_reuse_grace: 30s     # 0 = strict reuse detection
   refresh_purge_interval: 1h   # 0 = no background purging
+  signing_algorithm: ES256     # or ML-DSA-44 (post-quantum)
   key_rotation_interval: 24h
   key_cache_ttl: 5m
   issuer: https://auth.example.com

@@ -28,7 +28,7 @@ Any error that matches none of the sentinels below is an **internal failure**: a
 ### Other errors you may see
 
 - `ctx.Err()` (`context.Canceled` / `context.DeadlineExceeded`) from `HashPassword`, `Authenticate` and `Login` when the context ends while waiting for a hashing slot. This happens for unknown users too, because they are checked against a dummy hash in the same way.
-- Errors from `New`: invalid configuration (all problems joined), a failure to store the first signing key (or the next key, with rotation on), or a failure to compute the dummy password hash.
+- Errors from `New`: invalid configuration (all problems joined), a failure to store the first signing key (or the next key, with rotation on), a `KeyStore` that cannot read back a key of the configured `SigningAlgorithm`, or a failure to compute the dummy password hash.
 - From `Login`, `Refresh`, `IssueAccessToken` and `IssueTokenPair`: a wrapped `KeyStore` error, if the current signing key is past its window and no fresh key can be stored (see [signing-time guard](Tokens-and-Keys.md#signing-time-guard)). Treat it as a 500.
 - A `KeyStore.ListKeys` failure while verifying a token whose `kid` the instance does not know yet. Keys the instance already knows keep verifying while the store is down. This is an internal error (500), not `ErrInvalidToken`.
 - Calling `IssueAccessToken`/`IssueTokenPair`/`RevokeAllSessions` with an empty subject returns a plain error, not a sentinel.
@@ -43,6 +43,8 @@ These sentinels are part of the store contracts. Return them, optionally wrapped
 | `ErrRefreshTokenNotFound` | `RefreshTokenStore.ConsumeRefreshToken` | `Refresh` returns `ErrTokenRevoked` |
 
 If a store returns a different error for "not found", it is treated as an internal failure. `KeyStore` has no "not found" case: a `kid` missing from `ListKeys` makes verification fail with `ErrInvalidToken`. See [Storage](Storage.md).
+
+`ErrUnsupportedKey` goes the other way: `VerificationKey.UnmarshalPublicKey` returns it to your `KeyStore`, whose `ListKeys` should skip that key. See [Storing keys](Storage.md#storing-keys).
 
 ## Middleware
 

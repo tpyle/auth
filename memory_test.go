@@ -169,7 +169,7 @@ func TestMemoryRefreshTokenStore(t *testing.T) {
 func TestParsePublicKey(t *testing.T) {
 	a := newTestAuthorizer(t)
 	cur := a.keys.current.Load()
-	vk := &VerificationKey{ID: cur.id, PublicKey: &cur.private.PublicKey}
+	vk := &VerificationKey{ID: cur.id, PublicKey: cur.private.Public().(*ecdsa.PublicKey)}
 	der, err := vk.MarshalPublicKey()
 	if err != nil {
 		t.Fatal(err)
