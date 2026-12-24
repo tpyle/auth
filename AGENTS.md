@@ -26,8 +26,8 @@ In `oidc/`: `client.go` has the flows and account resolution, `provider.go` has 
 ## Working on it
 
 - Run commands inside each module: `go vet ./... && go test -race ./... && golangci-lint run`. `go test ./...` at the root does not cover the others.
-- `passkey` and `oidc` depend on a published core version. To develop against local core changes use an uncommitted `go.work`.
-- When adding a module, update the matrix in `.github/workflows/auto.yaml`, `.github/dependabot.yml`, `README.md` and `wiki/Home.md`.
+- `passkey` and `oidc` depend on a published core version. To develop against local core changes use an uncommitted `go.work` (`go work init . ./oidc`). CI does the same in its "local core" jobs.
+- When adding a module, update both matrices in `.github/workflows/auto.yaml`, `.github/dependabot.yml`, `README.md` and `wiki/Home.md`.
 - Submodule release tags are prefixed, such as `passkey/v0.1.0`.
 - Wiki links use the `Page.md` form. CI rewrites them for GitHub.
 - The default branch is `trunk`.
