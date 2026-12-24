@@ -8,6 +8,7 @@ updates:
     directories:
       - "/"
       - "/passkey"
+      - "/oidc"
     schedule:
       interval: "weekly"
 

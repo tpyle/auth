@@ -1,0 +1,33 @@
+# Agent guide
+
+Go authentication toolkit. Three independent Go modules in one repository.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `/` | Core module `github.com/tpyle/auth/v2`: passwords, tokens, key rotation, middleware |
+| `passkey/` | Module `github.com/tpyle/auth/passkey`: WebAuthn login |
+| `oidc/` | Module `github.com/tpyle/auth/oidc`: login through OpenID Connect providers |
+| `*/examples/`, `examples/` | Runnable examples, with tests |
+| `wiki/` | User documentation, published to the GitHub wiki by CI |
+
+In the core module: `authorizer.go` is the main API, `tokens.go` issues and parses JWTs, `keys.go` rotates signing keys, `http.go` is middleware and JWKS, `stores.go` defines the storage interfaces, and `memory.go` implements them in memory.
+
+In `oidc/`: `client.go` has the flows and account resolution, `provider.go` has discovery, code exchange and ID token checks, `http.go` has the browser-binding cookie, and `internal/fakeidp` is a fake provider shared by the tests and the example.
+
+## Conventions
+
+- Login modules issue tokens through a small `TokenIssuer` interface that `*auth.Authorizer` implements, and keep their dependencies out of the core module.
+- Modules share one shape: functional options over a plain `Config` with `mapstructure` tags, `Validate`, caller-supplied stores with in-memory implementations, sentinel errors in `errors.go`, and `WithClock` for tests.
+- Failed logins return `auth.ErrInvalidCredentials` and log the reason at debug level. Store and network failures are returned as different errors.
+- Never use an external identifier as a local subject. `Login` uses the username as the subject, so that could sign someone in as another user.
+
+## Working on it
+
+- Run commands inside each module: `go vet ./... && go test -race ./... && golangci-lint run`. `go test ./...` at the root does not cover the others.
+- `passkey` and `oidc` depend on a published core version. To develop against local core changes use an uncommitted `go.work`.
+- When adding a module, update the matrix in `.github/workflows/auto.yaml`, `.github/dependabot.yml`, `README.md` and `wiki/Home.md`.
+- Submodule release tags are prefixed, such as `passkey/v0.1.0`.
+- Wiki links use the `Page.md` form. CI rewrites them for GitHub.
+- The default branch is `trunk`.

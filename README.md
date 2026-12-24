@@ -96,6 +96,36 @@ pair, err := pk.FinishLogin(ctx, ch.CeremonyID, response) // same TokenPair as L
 
 See [wiki/Passkeys.md](wiki/Passkeys.md) and [`passkey/examples/server`](passkey/examples/server).
 
+## OpenID Connect
+
+Login through Google, Okta, Keycloak, Entra ID and other OpenID Connect
+providers is also a separate module:
+
+```bash
+go get github.com/tpyle/auth/oidc
+```
+
+```go
+client, err := oidc.New(
+	oidc.WithProvider(oidc.Provider{
+		Name:         "google",
+		Issuer:       "https://accounts.google.com",
+		ClientID:     clientID,
+		ClientSecret: clientSecret,
+		RedirectURL:  "https://example.com/auth/callback",
+	}),
+	oidc.WithIdentityStore(identities),
+	oidc.WithTokenIssuer(a), // the *auth.Authorizer above
+)
+redirect, err := client.BeginLogin(ctx, "google")
+client.SendRedirect(w, redirect)
+
+// In the callback handler; res.Tokens is the same TokenPair as Login
+res, err := client.Finish(ctx, client.CallbackFromRequest(w, r))
+```
+
+See [wiki/OpenID-Connect.md](wiki/OpenID-Connect.md) and [`oidc/examples/server`](oidc/examples/server).
+
 ## Examples
 
 - [`examples/basic`](examples/basic): the whole lifecycle in one program (`go run ./examples/basic`).
@@ -112,6 +142,7 @@ See [wiki/Passkeys.md](wiki/Passkeys.md) and [`passkey/examples/server`](passkey
 - [Error Handling](wiki/Error-Handling.md)
 - [Security](wiki/Security.md)
 - [Passkeys](wiki/Passkeys.md): FIDO2/WebAuthn login
+- [OpenID Connect](wiki/OpenID-Connect.md): login through external providers
 
 API reference: [pkg.go.dev/github.com/tpyle/auth/v2](https://pkg.go.dev/github.com/tpyle/auth/v2)
 
