@@ -1,6 +1,14 @@
 # Storage
 
-The library has no database code of its own. You supply persistence through these interfaces:
+The core module has no database code of its own. You supply persistence through the interfaces below. If you don't want to write the stores yourself:
+
+| Database | Use |
+|---|---|
+| SQLite | The [`authsqlite`](#sqlite) module, on plain `database/sql` |
+| Anything GORM supports | [`github.com/tpyle/authgorm`](https://github.com/tpyle/authgorm) |
+| PostgreSQL without GORM | A copy of the [example](#postgresql) |
+
+The interfaces:
 
 | Interface | Needed for | Option |
 |---|---|---|
@@ -353,6 +361,50 @@ a, err := auth.New(ctx,
 
 The example also implements `RefreshTokenPurger`, so each `Authorizer` purges it in the background. It deletes expired tokens before expired families, so the cascade from each family has little left to delete, and works in batches of 1000 with `FOR UPDATE SKIP LOCKED`, so purges on different instances, and refreshes in progress, don't block each other.
 
+
+## SQLite
+
+`github.com/tpyle/auth/authsqlite` is a separate module that implements every interface above, including the optional ones, using only `database/sql`:
+
+```go
+import (
+	"github.com/tpyle/auth/authsqlite"
+	"github.com/tpyle/auth/v2"
+	_ "modernc.org/sqlite"
+)
+
+db, err := sql.Open("sqlite", "file:auth.db?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
+store := authsqlite.New(db)
+err = store.Migrate(ctx) // on every start, before auth.New
+a, err := auth.New(ctx, append(store.Options(), auth.WithIssuer("me"))...)
+
+err = store.CreateUser(ctx, "alice", hash) // ErrUserExists if the name is taken
+err = store.SetPasswordHash(ctx, "alice", newHash) // creates or replaces
+```
+
+### Drivers
+
+The module imports no driver, so you choose one. It needs SQLite 3.37 or later and `?` placeholders.
+
+| Driver | Data source name |
+|---|---|
+| `modernc.org/sqlite` (pure Go) | `file:auth.db?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)` |
+| `github.com/mattn/go-sqlite3` (cgo) | `file:auth.db?_busy_timeout=5000&_journal_mode=WAL` |
+
+- The **busy timeout** makes concurrent writers wait for each other instead of failing with `database is locked`. Always set it.
+- **WAL mode** lets readers continue during a write. It is optional.
+- `_txlock=immediate` is not needed. Every transaction starts with a write, so it takes SQLite's write lock before it reads anything, which is what makes revocation and token creation atomic.
+- For `:memory:`, call `db.SetMaxOpenConns(1)`, because each connection opens a separate, empty database.
+
+A SQLite file must not be shared between hosts. For several instances with SQLite's dialect, [`github.com/tpyle/msql`](https://github.com/tpyle/msql) replicates a database between them and works as the `*sql.DB` here. By default its reads can briefly lag behind writes made on other nodes, so a changed password may still be accepted elsewhere for a moment. Open the node with `msql.WithReadConsistency(msql.ReadLinearizable)` if that matters.
+
+### Tables
+
+`Migrate` creates `auth_users`, `auth_signing_keys`, `auth_refresh_families`, `auth_refresh_tokens` and `auth_schema`, which holds the schema version. It fails without changing any existing table if one of the names is already used by something else. `authgorm` uses some of the same names with different column types, so the two cannot share a database.
+
+Times are integers, in microseconds since the Unix epoch, because drivers store `time.Time` in different ways. To read one in SQL: `datetime(expires_at / 1000000, 'unixepoch')`.
+
+If you have your own user table, implement `UserStore` on it and pass it last: `append(store.Options(), auth.WithUserStore(myUsers))`. If you use `auth_users`, delete a user with `DELETE FROM auth_users WHERE username = ?`, then call `RevokeAllSessions`, because sessions are not linked to the user's row.
 
 ## In-memory implementations
 
