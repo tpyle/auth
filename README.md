@@ -94,6 +94,8 @@ err = store.Migrate(ctx) // creates or updates the tables
 a, err := auth.New(ctx, store.Options()...)
 ```
 
+Passkeys have a matching module, `github.com/tpyle/auth/passkeysqlite`.
+
 See [wiki/Storage.md](wiki/Storage.md#sqlite). For other databases, use
 [authgorm](https://github.com/tpyle/authgorm) or adapt
 [`examples/sqlstore`](examples/sqlstore) (PostgreSQL).

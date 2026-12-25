@@ -364,7 +364,7 @@ The example also implements `RefreshTokenPurger`, so each `Authorizer` purges it
 
 ## SQLite
 
-`github.com/tpyle/auth/authsqlite` is a separate module that implements every interface above, including the optional ones, using only `database/sql`:
+`github.com/tpyle/auth/authsqlite` is a separate module that implements every interface on this page, including the optional ones, using only `database/sql`:
 
 ```go
 import (
@@ -405,6 +405,10 @@ A SQLite file must not be shared between hosts. For several instances with SQLit
 Times are integers, in microseconds since the Unix epoch, because drivers store `time.Time` in different ways. To read one in SQL: `datetime(expires_at / 1000000, 'unixepoch')`.
 
 If you have your own user table, implement `UserStore` on it and pass it last: `append(store.Options(), auth.WithUserStore(myUsers))`. If you use `auth_users`, delete a user with `DELETE FROM auth_users WHERE username = ?`, then call `RevokeAllSessions`, because sessions are not linked to the user's row.
+
+### Passkeys
+
+The [`passkeysqlite`](Passkeys.md#sqlite) module stores passkeys in the same database.
 
 ## In-memory implementations
 
