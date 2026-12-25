@@ -24,6 +24,7 @@ jobs:
           - passkey
           - oidc
           - authsqlite
+          - passkeysqlite
     defaults:
       run:
         working-directory: ${{ matrix.module }}
@@ -52,9 +53,10 @@ jobs:
           version: v2.14.0
           working-directory: ${{ matrix.module }}
 
-  # The other modules depend on a published version of the core module, so the
-  # test job does not notice when a core change in this branch breaks them. This
-  # job tests them against the core module in the branch, using a workspace.
+  # The other modules depend on published versions of the core module and, for
+  # some, of each other, so the test job does not notice when a change in this
+  # branch breaks them. This job tests them against the modules in the branch,
+  # using a workspace that contains all of them.
   test-local-core:
     runs-on: ubuntu-latest
     name: Test (${{ matrix.module }}, local core)
@@ -66,6 +68,7 @@ jobs:
           - passkey
           - oidc
           - authsqlite
+          - passkeysqlite
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -77,7 +80,7 @@ jobs:
           cache-dependency-path: "**/go.sum"
 
       - name: Create workspace
-        run: go work init . "./${{ matrix.module }}"
+        run: go work init && go work use -r .
 
       - name: Vet
         working-directory: ${{ matrix.module }}

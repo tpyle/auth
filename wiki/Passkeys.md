@@ -119,6 +119,8 @@ Registration works the same way with `parseCreationOptionsFromJSON` and `navigat
 
 All three are called concurrently and must be safe for concurrent use.
 
+If you don't want to write them yourself, use [`passkeysqlite`](#sqlite) for SQLite, or [`passkeygorm`](https://github.com/tpyle/authgorm) for databases supported by GORM.
+
 Every Begin call stores a ceremony until it expires, and `BeginLogin` needs no authentication. **Rate-limit the Begin endpoints** whichever `CeremonyStore` you use, so anonymous clients can't fill it.
 
 ### Contracts
@@ -128,6 +130,34 @@ Every Begin call stores a ceremony until it expires, and `BeginLogin` needs no a
 - `CredentialStore.RecordCredentialUse` must never lower `SignCount` (use `GREATEST`). `CloneWarning`, once true, must stay true. A zero `UsedAt` means a refused login is only recording a clone warning: leave `LastUsedAt` unchanged. A missing credential isn't an error.
 - `CredentialStore.DeleteCredential` deletes only if the credential belongs to the given subject. Otherwise it returns `ErrCredentialNotFound`.
 - `CeremonyStore.ConsumeCeremony` **atomically deletes and returns** the ceremony, so it can be finished only once. It returns `ErrCeremonyNotFound` if the ceremony is missing or expired.
+
+### SQLite
+
+`github.com/tpyle/auth/passkeysqlite` is a separate module that implements all three interfaces using only `database/sql`. It can share a database with [`authsqlite`](Storage.md#sqlite), and needs the same driver settings:
+
+```go
+core := authsqlite.New(db)
+err := core.Migrate(ctx)
+passkeys := passkeysqlite.New(db)
+err = passkeys.Migrate(ctx)
+
+a, err := auth.New(ctx, core.Options()...)
+pk, err := passkey.New(append(passkeys.Options(),
+	passkey.WithRelyingParty("example.com", "Example Corp", "https://example.com"),
+	passkey.WithTokenIssuer(a),
+)...)
+
+// Before a user's first registration. Returns the existing identity if there is one.
+_, err = passkeys.EnsureUser(ctx, "alice", "alice@example.com", "Alice")
+
+// When deleting an account: removes the identity and its credentials.
+err = passkeys.DeleteUser(ctx, "alice")
+```
+
+- Handles have their own table, so a user doesn't need a password, or a row in `auth_users`, to have passkeys.
+- `CreateCredential` fails with `auth.ErrUserNotFound` if the user was deleted during the registration, so a later user of the same name can't inherit the passkey.
+- `SaveCeremony` deletes expired ceremonies, at most once a minute unless a backlog remains. To do it on your own schedule, pass `WithCeremonyPurgeInterval(0)` and call `PurgeExpiredCeremonies`.
+- `Migrate` creates `auth_passkey_users`, `auth_passkey_credentials`, `auth_passkey_ceremonies` and `auth_passkey_schema`. `passkeygorm` uses the same names for the first three with different column types, so the two can't share a database.
 
 ### PostgreSQL schema
 

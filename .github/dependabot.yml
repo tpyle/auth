@@ -10,6 +10,7 @@ updates:
       - "/passkey"
       - "/oidc"
       - "/authsqlite"
+      - "/passkeysqlite"
     schedule:
       interval: "weekly"
 

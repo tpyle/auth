@@ -19,7 +19,7 @@ import "github.com/tpyle/auth/v2"
 - **net/http middleware** for optional and required authentication, using a `Bearer` header or a cookie.
 - **JWKS endpoint** so other services can verify tokens with any standard JWT library.
 - **In-memory stores** for tests, examples and single-instance deployments.
-- **SQLite stores** on plain `database/sql` through the separate [`github.com/tpyle/auth/authsqlite`](Storage.md#sqlite) module.
+- **SQLite stores** on plain `database/sql` through the separate [`github.com/tpyle/auth/authsqlite`](Storage.md#sqlite) module, and [`passkeysqlite`](Passkeys.md#sqlite) for passkeys.
 - **Passkeys (FIDO2/WebAuthn)** through the separate [`github.com/tpyle/auth/passkey`](Passkeys.md) module, which issues the same tokens as a password login.
 - **OpenID Connect login** (Google, Okta, Keycloak, Entra ID, ...) through the separate [`github.com/tpyle/auth/oidc`](OpenID-Connect.md) module.
 - Requires Go 1.27 or later. Dependencies: `golang-jwt/jwt/v5`, `google/uuid`, `golang.org/x/crypto`. No dependency on any configuration library.
