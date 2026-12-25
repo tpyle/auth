@@ -78,6 +78,26 @@ next, err := a.Refresh(ctx, pair.RefreshToken)
 err = a.Logout(ctx, next.RefreshToken)
 ```
 
+## SQLite storage
+
+A ready-made implementation of every store, using only `database/sql` and the
+SQLite driver of your choice:
+
+```bash
+go get github.com/tpyle/auth/authsqlite
+```
+
+```go
+db, err := sql.Open("sqlite", "file:auth.db?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
+store := authsqlite.New(db)
+err = store.Migrate(ctx) // creates or updates the tables
+a, err := auth.New(ctx, store.Options()...)
+```
+
+See [wiki/Storage.md](wiki/Storage.md#sqlite). For other databases, use
+[authgorm](https://github.com/tpyle/authgorm) or adapt
+[`examples/sqlstore`](examples/sqlstore) (PostgreSQL).
+
 ## Passkeys
 
 Passwordless login with passkeys and FIDO2 security keys (WebAuthn) lives in a

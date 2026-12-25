@@ -23,6 +23,7 @@ jobs:
           - .
           - passkey
           - oidc
+          - authsqlite
     defaults:
       run:
         working-directory: ${{ matrix.module }}
@@ -64,6 +65,7 @@ jobs:
         module:
           - passkey
           - oidc
+          - authsqlite
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
